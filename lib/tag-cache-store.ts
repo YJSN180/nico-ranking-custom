@@ -7,6 +7,8 @@ import { withDeadline } from './pipeline/retry'
 export const TAG_CACHE_KEY_PREFIX = 'TAG_CACHE_'
 export const TAG_CACHE_SHARDS = 100
 export const TAG_CACHE_TTL_SECONDS = 7 * 24 * 60 * 60
+export const TAG_CACHE_SUCCESS_TTL_MS = TAG_CACHE_TTL_SECONDS * 1000
+export const TAG_CACHE_FAIL_TTL_MS = 6 * 60 * 60 * 1000
 
 export type TagSource = 'nicolog' | 'getthumbinfo'
 
@@ -314,6 +316,38 @@ function entryTime(entry: TagCacheEntry | undefined): number {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
+export function isTagCacheEntryFresh(
+  entry: TagCacheEntry | undefined,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!entry || typeof entry !== 'object' || !Number.isFinite(nowMs)) return false
+  if (isSuccessEntry(entry)) {
+    const fetchedAt = entry.fetchedAt ? Date.parse(entry.fetchedAt) : NaN
+    return Number.isFinite(fetchedAt) && (nowMs - fetchedAt) < TAG_CACHE_SUCCESS_TTL_MS
+  }
+  const failedAt = entry.fail?.at ? Date.parse(entry.fail.at) : NaN
+  return Number.isFinite(failedAt) && (nowMs - failedAt) < TAG_CACHE_FAIL_TTL_MS
+}
+
+export function pruneExpiredTagCacheShard(
+  shard: TagCacheShard,
+  nowMs: number = Date.now(),
+): { shard: TagCacheShard; prunedCount: number } {
+  if (!Number.isFinite(nowMs)) {
+    throw new Error('Invalid reference timestamp for tag cache pruning')
+  }
+  const fresh: TagCacheShard = {}
+  let prunedCount = 0
+  for (const [videoId, entry] of Object.entries(shard || {})) {
+    if (isTagCacheEntryFresh(entry, nowMs)) {
+      fresh[videoId] = entry
+    } else {
+      prunedCount += 1
+    }
+  }
+  return { shard: fresh, prunedCount }
+}
+
 export function pickTagCacheEntry(existing: TagCacheEntry | undefined, incoming: TagCacheEntry): TagCacheEntry {
   if (!existing) return incoming
 
@@ -325,14 +359,38 @@ export function pickTagCacheEntry(existing: TagCacheEntry | undefined, incoming:
   return entryTime(incoming) >= entryTime(existing) ? incoming : existing
 }
 
+export interface MergeTagCacheOptions {
+  nowMs?: number
+  pruneExpired?: boolean
+}
+
 export function mergeTagCacheShard(
   existing: TagCacheShard,
   incoming: TagCacheShard,
-): { shard: TagCacheShard; changed: boolean } {
-  const merged = cloneShard(existing || {})
-  let changed = false
+  options: MergeTagCacheOptions = {},
+): { shard: TagCacheShard; changed: boolean; prunedCount: number } {
+  const pruneExpired = options.pruneExpired ?? true
+  const nowMs = options.nowMs ?? Date.now()
+  if (pruneExpired && !Number.isFinite(nowMs)) {
+    throw new Error('Invalid reference timestamp for tag cache merge')
+  }
+
+  let merged: TagCacheShard
+  let prunedCount = 0
+  if (pruneExpired) {
+    const pruned = pruneExpiredTagCacheShard(existing || {}, nowMs)
+    merged = cloneShard(pruned.shard)
+    prunedCount = pruned.prunedCount
+  } else {
+    merged = cloneShard(existing || {})
+  }
+
+  let changed = prunedCount > 0
 
   for (const [videoId, incomingEntry] of Object.entries(incoming || {})) {
+    if (pruneExpired && !isTagCacheEntryFresh(incomingEntry, nowMs)) {
+      continue
+    }
     const current = merged[videoId]
     const picked = pickTagCacheEntry(current, incomingEntry)
     if (JSON.stringify(current) !== JSON.stringify(picked)) {
@@ -341,5 +399,5 @@ export function mergeTagCacheShard(
     }
   }
 
-  return { shard: merged, changed }
+  return { shard: merged, changed, prunedCount }
 }

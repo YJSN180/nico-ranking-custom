@@ -4,8 +4,10 @@ import { S3Client } from '@aws-sdk/client-s3'
 import { gzipSync } from 'node:zlib'
 import {
   closeTagCacheR2Client,
+  isTagCacheEntryFresh,
   mergeTagCacheShard,
   pickTagCacheEntry,
+  pruneExpiredTagCacheShard,
   type TagCacheEntry,
   readTagCacheShard,
   readTagCacheShardFromR2,
@@ -169,32 +171,100 @@ describe('tag-cache-store merge semantics', () => {
   })
 
   it('reports unchanged shards when incoming entries lose to existing entries', () => {
+    const nowMs = Date.parse('2026-05-02T03:00:00.000Z')
     const existing = {
-      sm1: success('2026-05-01T00:00:00.000Z', 'Existing')
+      sm1: success('2026-05-01T00:00:00.000Z', 'Existing'),
     }
     const incoming = {
-      sm1: failure('2026-05-02T00:00:00.000Z')
+      sm1: failure('2026-05-02T00:00:00.000Z'),
     }
 
-    const result = mergeTagCacheShard(existing, incoming)
+    const result = mergeTagCacheShard(existing, incoming, { nowMs })
 
     expect(result.changed).toBe(false)
+    expect(result.prunedCount).toBe(0)
     expect(result.shard).toEqual(existing)
   })
 
   it('merges changed entries and new video ids', () => {
+    const nowMs = Date.parse('2026-05-01T03:00:00.000Z')
     const existing = {
-      sm1: failure('2026-05-01T00:00:00.000Z')
+      sm1: failure('2026-05-01T00:00:00.000Z'),
     }
     const incoming = {
       sm1: success('2026-05-01T01:00:00.000Z', 'Merged'),
-      sm2: success('2026-05-01T02:00:00.000Z', 'New')
+      sm2: success('2026-05-01T02:00:00.000Z', 'New'),
     }
 
-    const result = mergeTagCacheShard(existing, incoming)
+    const result = mergeTagCacheShard(existing, incoming, { nowMs })
 
     expect(result.changed).toBe(true)
+    expect(result.prunedCount).toBe(0)
     expect(result.shard.sm1.tags).toEqual([{ name: 'Merged', isLocked: false }])
     expect(result.shard.sm2.tags).toEqual([{ name: 'New', isLocked: false }])
+  })
+
+  it('prunes expired success (>7d) and failure (>6h) entries by default during merge', () => {
+    const nowMs = Date.parse('2026-05-10T12:00:00.000Z')
+    const existing = {
+      smExpiredSuccess: success('2026-05-03T11:59:59.000Z', 'OldSuccess'),
+      smFreshSuccess: success('2026-05-03T12:00:01.000Z', 'FreshSuccess'),
+      smExpiredFailure: failure('2026-05-10T05:59:59.000Z'),
+      smFreshFailure: failure('2026-05-10T06:00:01.000Z'),
+      smInvalidTime: success('not-a-date', 'Invalid'),
+    }
+    const incoming = {
+      smExpiredIncoming: success('2026-04-01T00:00:00.000Z', 'OldIncoming'),
+      smNewFresh: success('2026-05-10T11:30:00.000Z', 'NewFresh'),
+    }
+
+    const result = mergeTagCacheShard(existing, incoming, { nowMs })
+
+    expect(result.changed).toBe(true)
+    expect(result.prunedCount).toBe(3)
+    expect(Object.keys(result.shard).sort()).toEqual([
+      'smFreshFailure',
+      'smFreshSuccess',
+      'smNewFresh',
+    ])
+  })
+
+  it('marks shard changed when only expired entries are pruned with empty incoming', () => {
+    const nowMs = Date.parse('2026-05-10T12:00:00.000Z')
+    const existing = {
+      smOld: success('2026-04-01T00:00:00.000Z', 'Old'),
+    }
+
+    const result = mergeTagCacheShard(existing, {}, { nowMs })
+
+    expect(result.changed).toBe(true)
+    expect(result.prunedCount).toBe(1)
+    expect(result.shard).toEqual({})
+  })
+
+  it('does not let an expired success shadow a fresh incoming failure', () => {
+    const nowMs = Date.parse('2026-05-10T12:00:00.000Z')
+    const existing = {
+      sm1: success('2026-05-01T00:00:00.000Z', 'ExpiredSuccess'),
+    }
+    const incoming = {
+      sm1: failure('2026-05-10T11:00:00.000Z'),
+    }
+
+    const result = mergeTagCacheShard(existing, incoming, { nowMs })
+
+    expect(result.changed).toBe(true)
+    expect(result.prunedCount).toBe(1)
+    expect(result.shard.sm1).toEqual(incoming.sm1)
+  })
+
+  it('rejects non-finite reference timestamps and exposes freshness/prune helpers', () => {
+    const nowMs = Date.parse('2026-05-10T12:00:00.000Z')
+    expect(isTagCacheEntryFresh(success('2026-05-10T00:00:00.000Z'), nowMs)).toBe(true)
+    expect(isTagCacheEntryFresh(success('2026-05-01T00:00:00.000Z'), nowMs)).toBe(false)
+    expect(isTagCacheEntryFresh(failure('2026-05-10T09:00:00.000Z'), nowMs)).toBe(true)
+    expect(isTagCacheEntryFresh(failure('2026-05-10T05:00:00.000Z'), nowMs)).toBe(false)
+    expect(() => pruneExpiredTagCacheShard({}, Number.NaN)).toThrow('Invalid reference timestamp')
+    expect(() => mergeTagCacheShard({}, {}, { nowMs: Number.NaN })).toThrow('Invalid reference timestamp')
   })
 })

@@ -9,6 +9,10 @@ export function scheduledSlot(now) {
   return date.toISOString()
 }
 
+function createDispatchError(message, details) {
+  return Object.assign(new Error(message), { dispatchDetails: details })
+}
+
 export async function dispatchRanking(env, github, now = Date.now()) {
   if (env.DISPATCH_ENABLED !== 'true') return { state: 'shadow' }
   const lease = await acquireLease(
@@ -31,8 +35,15 @@ export async function dispatchRanking(env, github, now = Date.now()) {
     const saved = await env.R2_BUCKET.get(key)
     const old = saved ? await saved.json() : null
     const running = async (run) => {
-      if (now - Date.parse(run.created_at) > 100 * 60_000)
-        throw new Error(`Ranking run stalled: ${run.id}`)
+      const ageMs = now - Date.parse(run.created_at)
+      if (ageMs > 100 * 60_000)
+        throw createDispatchError(`Ranking run stalled: ${run.id}`, {
+          errorKind: 'run-stalled',
+          slot,
+          runId: run.id,
+          runStatus: typeof run.status === 'string' ? run.status : 'unknown',
+          ageMinutes: Number.isFinite(ageMs) ? Math.round(ageMs / 60_000) : null,
+        })
       if (old?.runId !== run.id) {
         await lease.assertOwned()
         await env.R2_BUCKET.put(key, JSON.stringify({ ...old, runId: run.id }))
@@ -50,7 +61,12 @@ export async function dispatchRanking(env, github, now = Date.now()) {
     const { workflow_runs: history } = await github(
       `actions/workflows/${WORKFLOW}/runs?branch=main&per_page=100`,
     )
-    if (!Array.isArray(history)) throw new Error('Missing GitHub run history')
+    if (!Array.isArray(history))
+      throw createDispatchError('Missing GitHub run history', {
+        errorKind: 'github-invalid-response',
+        slot,
+        runId: old?.runId ?? null,
+      })
     const runs = observed
       ? [...history.filter((run) => run.id !== observed.id), observed]
       : history
@@ -64,7 +80,12 @@ export async function dispatchRanking(env, github, now = Date.now()) {
     const state = old?.slot === slot ? old : { slot, attempts: 0, sentAt: 0 }
     if (now - state.sentAt < 15 * 60_000) return { state: 'awaiting-run', slot }
     if (state.attempts >= 2)
-      throw new Error(`Ranking dispatch exhausted for ${slot}`)
+      throw createDispatchError(`Ranking dispatch exhausted for ${slot}`, {
+        errorKind: 'dispatch-exhausted',
+        slot,
+        runId: old?.runId ?? null,
+        runStatus: 'exhausted',
+      })
     const failed = matching.find(
       (run) =>
         run.conclusion === 'failure' &&
@@ -93,7 +114,11 @@ export async function dispatchRanking(env, github, now = Date.now()) {
     )
     const runId = dispatched?.workflow_run_id
     if (!Number.isSafeInteger(runId) || runId <= 0)
-      throw new Error('Missing GitHub dispatch run ID')
+      throw createDispatchError('Missing GitHub dispatch run ID', {
+        errorKind: 'missing-dispatch-run-id',
+        slot,
+        runId: null,
+      })
     await lease.assertOwned()
     await env.R2_BUCKET.put(key, JSON.stringify({ ...next, runId }))
     return { state: 'dispatched', slot, runId }

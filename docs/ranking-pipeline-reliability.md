@@ -6,7 +6,7 @@
 - GitHub Appは対象repositoryのみ、Actions write / Contents read。個人PATは使わない。
 - 8グループ、23ジャンル×2期間、人気タグ別データ、run/attempt/slot、収集日時を検証する。NGの取得・構造検証が失敗したら公開しない。
 - タグの1ページ目がHTTP 202かつserver-responseもHTTP_202と「このランキングは準備中です。」を明示した場合のみ、その期間の人気タグ候補から外し、group artifactのunavailableTagsに記録する。空データや新しい取得日時を捏造しない。必須ジャンルの202、タグの2ページ目以降の202、通信・解析エラーは公開を止める。ページ終端は上流paginationを優先し、NG除外後の件数不足を理由に存在しない次ページを取得しない。
-- r2-aggregateのタグキャッシュはジョブ内スナップショットとして再利用する。エントリ自体の7日TTLは維持し、同ジョブで補完済みの値を再読込で失わない。KVバックエンドの5分再読込は変更しない。タグ取得は本文受信もタイムアウト対象とする。
+- r2-aggregateのタグキャッシュはジョブ内スナップショットとして再利用する。エントリ自体の7日TTL（失敗キャッシュは6時間TTL）は読込時フィルタおよびR2統合時の自動枝刈りの双方で維持し、同ジョブで補完済みの値を再読込で失わない。KVバックエンドの5分再読込は変更しない。タグ取得は本文受信もタイムアウト対象とする。
 - 集約はローカル処理。validated-publication artifactを先に保存してからR2へ書く。
 - 新形式はrankings/generations/{runId}-{attempt}/配下にgzip JSONを保存する。全件read-back→metadata→世代manifest→current.jsonの条件付き更新の順。
 - current.jsonが存在しないときだけ旧canonical keyを読む。破損したmanifestでは旧形式へ黙って戻らない。公開APIのJSON shapeは変更しない。
@@ -46,7 +46,7 @@ npx wrangler deploy --dry-run -c workers/ranking-scheduler/wrangler.toml
 - 408/429/500/502/503/504、一時的な通信切断・タイムアウト: 最大5回、待機予算180秒、jitterとRetry-After。各通信20秒。認証・権限・データ破損は即失敗。
 - R2公開は最大8並列。成功済みのimmutable objectは再アップロードしない。current.jsonのETag競合時は別runの公開を上書きしない。
 - 収集グループは65分で明示失敗、jobは70分。正常終了してartifactがない場合もActions側で失敗。9月1日の欠損原因自体が再現できたという意味ではない。
-- schedulerは稼働中runをcancelせず待機する。100分超ならstalledを通知。送信記録を先にR2へ保存し、応答が失われても15分間は再送しない。slotごと最大2回。
+- schedulerは稼働中runをcancelせず待機する。100分超ならstalledをSentry例外とCron Monitorの双方へ通知する（health / dispatch / deadman失敗も同様に明示通知）。送信記録を先にR2へ保存し、応答が失われても15分間は再送しない。slotごと最大2回。
 - 同slotの失敗runはrerun-failed-jobs。成功グループのartifactを再利用する。補助同期が失敗した場合も後段jobだけ再試行する。
 - GitHub自体が停止・runner不足の場合、dispatch成功だけでは収集成功にならない。鮮度監視で別途検知する。
 
