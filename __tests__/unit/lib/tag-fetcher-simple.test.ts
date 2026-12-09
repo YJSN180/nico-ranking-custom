@@ -179,6 +179,41 @@ describe('tag cache loading bounds', () => {
       expect(labels).toContain(`tag cache shard ${store.getShardIdFromKey(shardKey)}`)
     }
   })
+
+  it('drops expired entries immediately while loading r2-aggregate shards', async () => {
+    vi.stubEnv('TAG_CACHE_BACKEND', 'r2-aggregate')
+    const { mod, store } = await loadModule()
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-05-10T12:00:00.000Z'))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const { items } = itemsInDistinctShards(store, 1)
+    vi.spyOn(store, 'readTagCacheShard').mockResolvedValue({
+      [items[0].id]: {
+        tags: [{ name: 'FreshTag', isLocked: false }],
+        fetchedAt: '2026-05-09T12:00:00.000Z',
+        source: 'nicolog',
+      },
+      smExpiredOld1: {
+        tags: [{ name: 'StaleTag', isLocked: false }],
+        fetchedAt: '2026-05-01T00:00:00.000Z',
+        source: 'nicolog',
+      },
+      smExpiredOld2: {
+        tags: [],
+        fetchedAt: '2026-05-10T01:00:00.000Z',
+        source: 'getthumbinfo',
+        fail: { source: 'getthumbinfo', at: '2026-05-10T01:00:00.000Z', reason: 'http_500' },
+      },
+    })
+    global.fetch = vi.fn(async () => {
+      throw new Error('network should not be called')
+    }) as typeof fetch
+
+    const [result] = await mod.enrichRankingItemsWithTagDetails(items, 1, 0, true)
+
+    expect(result.tags).toEqual(['FreshTag'])
+    expect(logLines(warn).join('\n')).toMatch(/1 entries \(pruned 2 expired\)/)
+  })
 })
 
 describe('tag-fetcher-simple (Nicolog -> getthumbinfo)', () => {

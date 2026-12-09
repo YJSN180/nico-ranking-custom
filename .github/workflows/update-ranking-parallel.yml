@@ -83,6 +83,9 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Collect complete group
+        env:
+          # Guard against tag-cache heap spikes while leaving runner RAM for native buffers.
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npx tsx scripts/update-ranking-parallel-v2.ts --group ${{ matrix.group }} 8
       - uses: actions/upload-artifact@v4
         with:
@@ -161,6 +164,7 @@ jobs:
         continue-on-error: true
         env:
           TAG_CACHE_R2_PREFIX: tag-cache/v1
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npx tsx scripts/merge-tag-cache-deltas-to-r2.ts ./tmp
       - name: Record auxiliary status
         if: always() && steps.publish.outcome == 'success'

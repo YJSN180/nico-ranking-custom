@@ -9,6 +9,8 @@ import { decodeHtmlEntities } from './html-entities'
 import { kv } from './simple-kv'
 import { reportPipelineProgress } from './pipeline/stall-watchdog'
 import {
+  TAG_CACHE_FAIL_TTL_MS,
+  TAG_CACHE_SUCCESS_TTL_MS,
   TAG_CACHE_TTL_SECONDS,
   type TagCacheByShard,
   type TagCacheEntry,
@@ -18,6 +20,7 @@ import {
   getShardIdFromKey,
   getShardKeyForVideoId,
   getTagCacheBackend,
+  pruneExpiredTagCacheShard,
   readTagCacheShard,
   recordTagCacheDelta,
 } from './tag-cache-store'
@@ -88,8 +91,8 @@ const isTagFetchFailure = (result: TagFetchResult): result is { ok: false; reaso
 const memoryCacheByShard: TagCacheByShard = {}
 const memoryCacheLoadedAt: Record<string, number> = {}
 const MEMORY_CACHE_MAX_AGE_MS = 5 * 60 * 1000 // 5分でリロード
-const SUCCESS_TTL_MS = TAG_CACHE_TTL_SECONDS * 1000
-const FAIL_TTL_MS = 6 * 60 * 60 * 1000 // 6時間
+const SUCCESS_TTL_MS = TAG_CACHE_SUCCESS_TTL_MS
+const FAIL_TTL_MS = TAG_CACHE_FAIL_TTL_MS
 
 const DEFAULT_NICOLOG_CONCURRENCY = parseInt(process.env.TAG_FETCH_NICOLOG_CONCURRENCY || '2', 10)
 const DEFAULT_NICOLOG_MIN_INTERVAL_MS = parseInt(process.env.TAG_FETCH_NICOLOG_MIN_INTERVAL_MS || '500', 10)
@@ -218,16 +221,20 @@ function createRateLimitedQueue(concurrency: number, minIntervalMs: number) {
  * Reads shards with bounded concurrency. Once the load budget is spent, returns what was
  * read so far; results that arrive later are ignored.
  */
-async function readShardsWithinBudget(shardKeys: string[]): Promise<Map<string, TagCacheShard>> {
+async function readShardsWithinBudget(
+  shardKeys: string[],
+  nowMs: number = Date.now(),
+): Promise<Map<string, TagCacheShard>> {
   const budgetMs = readPositiveIntEnv('TAG_CACHE_LOAD_BUDGET_MS', DEFAULT_TAG_CACHE_LOAD_BUDGET_MS)
   const concurrency = Math.min(
     readPositiveIntEnv('TAG_CACHE_LOAD_CONCURRENCY', DEFAULT_TAG_CACHE_LOAD_CONCURRENCY),
     shardKeys.length,
   )
+  const pruneOnRead = getTagCacheBackend() === 'r2-aggregate'
   const startedAt = Date.now()
   const loaded = new Map<string, TagCacheShard>()
   const inFlight = new Map<string, number>()
-  const counts = { found: 0, missing: 0, failed: 0, entries: 0 }
+  const counts = { found: 0, missing: 0, failed: 0, entries: 0, pruned: 0 }
   let nextIndex = 0
   let budgetReached = false
 
@@ -238,8 +245,9 @@ async function readShardsWithinBudget(shardKeys: string[]): Promise<Map<string, 
       .sort((a, b) => a[1] - b[1])
       .slice(0, 3)
       .map(([shardKey, since]) => `shard ${getShardIdFromKey(shardKey)} ${Math.round((now - since) / 1000)}s`)
+    const prunedNote = counts.pruned > 0 ? ` (pruned ${counts.pruned} expired)` : ''
     return `${settled}/${shardKeys.length} shards settled ` +
-      `(found ${counts.found}, missing ${counts.missing}, failed ${counts.failed}), ${counts.entries} entries, ` +
+      `(found ${counts.found}, missing ${counts.missing}, failed ${counts.failed}), ${counts.entries} entries${prunedNote}, ` +
       `${inFlight.size} in flight${oldest.length > 0 ? ` (waiting on ${oldest.join(', ')})` : ''}, ` +
       `${((now - startedAt) / 1000).toFixed(1)}s elapsed`
   }
@@ -253,9 +261,11 @@ async function readShardsWithinBudget(shardKeys: string[]): Promise<Map<string, 
         const shard = await readTagCacheShard(shardKey)
         if (budgetReached) return
         if (shard) {
-          loaded.set(shardKey, shard)
+          const retained = pruneOnRead ? pruneExpiredTagCacheShard(shard, nowMs) : { shard, prunedCount: 0 }
+          loaded.set(shardKey, retained.shard)
           counts.found += 1
-          counts.entries += Object.keys(shard).length
+          counts.entries += Object.keys(retained.shard).length
+          counts.pruned += retained.prunedCount
         } else {
           counts.missing += 1
         }
@@ -330,7 +340,7 @@ async function loadTagCacheForItems(items: RankingItem[]): Promise<{ cacheByShar
   }
 
   if (shardKeysToRead.length > 0) {
-    const loaded = await readShardsWithinBudget(shardKeysToRead)
+    const loaded = await readShardsWithinBudget(shardKeysToRead, now)
     for (const shardKey of shardKeysToRead) {
       // Missing or unreadable shards start empty for this run, as failed reads always have.
       memoryCacheByShard[shardKey] = loaded.get(shardKey) ?? {}

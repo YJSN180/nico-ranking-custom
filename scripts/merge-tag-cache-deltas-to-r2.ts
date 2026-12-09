@@ -58,7 +58,7 @@ export function mergeDeltaArtifacts(artifacts: TagCacheDeltaArtifact[]): Record<
   for (const artifact of artifacts) {
     for (const [shardKey, incomingShard] of Object.entries(artifact.shards)) {
       const current = mergedByShard[shardKey] || {}
-      mergedByShard[shardKey] = mergeTagCacheShard(current, incomingShard).shard
+      mergedByShard[shardKey] = mergeTagCacheShard(current, incomingShard, { pruneExpired: false }).shard
     }
   }
 
@@ -77,11 +77,15 @@ async function readExistingShard(shardKey: string): Promise<TagCacheShard> {
   }
 }
 
-export async function mergeTagCacheDeltasToR2(tmpDir = './tmp'): Promise<{
+export async function mergeTagCacheDeltasToR2(
+  tmpDir = './tmp',
+  options: { nowMs?: number } = {},
+): Promise<{
   artifacts: number
   shardsSeen: number
   shardsWritten: number
   entriesMerged: number
+  prunedEntries: number
 }> {
   const artifacts = await loadDeltaArtifacts(tmpDir)
   if (artifacts.length === 0) {
@@ -91,17 +95,21 @@ export async function mergeTagCacheDeltasToR2(tmpDir = './tmp'): Promise<{
       shardsSeen: 0,
       shardsWritten: 0,
       entriesMerged: 0,
+      prunedEntries: 0,
     }
   }
 
+  const nowMs = options.nowMs ?? Date.now()
   const deltaByShard = mergeDeltaArtifacts(artifacts)
   let shardsWritten = 0
   let entriesMerged = 0
+  let prunedEntries = 0
 
   for (const [shardKey, incomingShard] of Object.entries(deltaByShard)) {
     const existing = await readExistingShard(shardKey)
-    const { shard, changed } = mergeTagCacheShard(existing, incomingShard)
+    const { shard, changed, prunedCount } = mergeTagCacheShard(existing, incomingShard, { nowMs })
     entriesMerged += Object.keys(incomingShard).length
+    prunedEntries += prunedCount
 
     if (!changed) {
       console.log(`[Tag Cache Merge] Skipped ${shardKey} (no changes)`)
@@ -111,7 +119,7 @@ export async function mergeTagCacheDeltasToR2(tmpDir = './tmp'): Promise<{
     await writeTagCacheShardToR2(getShardIdFromKey(shardKey), shard)
     shardsWritten += 1
     console.log(
-      `[Tag Cache Merge] Wrote ${shardKey}: ${Object.keys(existing).length} -> ${Object.keys(shard).length} entries`,
+      `[Tag Cache Merge] Wrote ${shardKey}: ${Object.keys(existing).length} -> ${Object.keys(shard).length} entries (pruned ${prunedCount})`,
     )
   }
 
@@ -120,6 +128,7 @@ export async function mergeTagCacheDeltasToR2(tmpDir = './tmp'): Promise<{
     shardsSeen: Object.keys(deltaByShard).length,
     shardsWritten,
     entriesMerged,
+    prunedEntries,
   }
   console.log('[Tag Cache Merge] Summary:', JSON.stringify(summary, null, 2))
   return summary

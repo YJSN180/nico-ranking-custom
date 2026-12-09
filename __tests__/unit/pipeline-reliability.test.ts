@@ -25,6 +25,7 @@ import {
   dispatchRanking,
   scheduledSlot,
 } from '../../workers/ranking-scheduler/scheduler.js'
+import { runScheduledWatchdog } from '../../workers/ranking-scheduler/index.js'
 import {
   rollbackGeneration,
   cleanupCandidates,
@@ -762,5 +763,149 @@ describe('scheduler and independent freshness', () => {
     expect(
       pipelineHealth(manifest, stats, { generation: '2-1' }, now).problems,
     ).toEqual(['ranking-critical', 'stats-generation-mismatch'])
+  })
+
+  it('attaches safe diagnostic context to stalled run errors without cancelling the run', async () => {
+    const now = Date.parse('2026-12-08T19:40:00.000Z')
+    const b = bucket()
+    await b.put(
+      'pipeline/dispatch-state.json',
+      JSON.stringify({ slot: '2026-12-02T17:20:00.000Z', runId: 46932937759 }),
+    )
+    const github = vi.fn(async () => ({
+      id: 46932937759,
+      status: 'queued',
+      created_at: '2026-12-02T17:20:51.000Z',
+    }))
+
+    let caught: any
+    try {
+      await dispatchRanking({ R2_BUCKET: b, DISPATCH_ENABLED: 'true' }, github, now)
+    } catch (error) {
+      caught = error
+    }
+
+    expect(caught).toBeInstanceOf(Error)
+    expect(caught.message).toBe('Ranking run stalled: 46932937759')
+    expect(caught.dispatchDetails).toEqual({
+      errorKind: 'run-stalled',
+      slot: '2026-12-08T19:20:00.000Z',
+      runId: 46932937759,
+      runStatus: 'queued',
+      ageMinutes: 8779,
+    })
+    expect(github).toHaveBeenCalledExactlyOnceWith('actions/runs/46932937759')
+  })
+
+  it('explicitly captures dispatch exceptions with safe tags and rethrows for the cron monitor', async () => {
+    const b = bucket()
+    const stalledError = Object.assign(new Error('Ranking run stalled: 46932937759'), {
+      dispatchDetails: {
+        errorKind: 'run-stalled',
+        slot: '2026-12-08T19:20:00.000Z',
+        runId: 46932937759,
+        runStatus: 'queued',
+        ageMinutes: 180,
+      },
+    })
+    const captureException = vi.fn()
+    const captureMessage = vi.fn()
+
+    await expect(
+      runScheduledWatchdog(
+        { R2_BUCKET: b, DISPATCH_ENABLED: 'true' },
+        {
+          inspectPipeline: async () => ({
+            changed: false,
+            state: { signature: '' },
+            previousSignature: '',
+          }),
+          githubClient: async () => vi.fn(),
+          dispatchRanking: async () => {
+            throw stalledError
+          },
+          captureException,
+          captureMessage,
+        },
+      ),
+    ).rejects.toBe(stalledError)
+
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(stalledError, {
+      tags: {
+        runtime: 'cloudflare-worker',
+        surface: 'ranking-scheduler',
+        worker_version: 'ranking-scheduler',
+        upstream_kind: 'dispatch',
+        error_kind: 'run-stalled',
+      },
+      contexts: {
+        ranking_dispatch: {
+          slot: '2026-12-08T19:20:00.000Z',
+          run_id: 46932937759,
+          run_status: 'queued',
+          age_minutes: 180,
+        },
+      },
+    })
+  })
+
+  it('captures health failures once, still runs dispatch, and rethrows healthError', async () => {
+    const b = bucket()
+    const healthError = new Error('Ranking metadata missing')
+    const captureException = vi.fn()
+    const dispatch = vi.fn(async () => ({ state: 'dispatched', runId: 99 }))
+
+    await expect(
+      runScheduledWatchdog(
+        { R2_BUCKET: b, DISPATCH_ENABLED: 'true' },
+        {
+          inspectPipeline: async () => {
+            throw healthError
+          },
+          githubClient: async () => vi.fn(),
+          dispatchRanking: dispatch,
+          captureException,
+          captureMessage: vi.fn(),
+        },
+      ),
+    ).rejects.toBe(healthError)
+
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(healthError, {
+      tags: {
+        runtime: 'cloudflare-worker',
+        surface: 'ranking-scheduler',
+        worker_version: 'ranking-scheduler',
+        upstream_kind: 'health',
+      },
+    })
+  })
+
+  it('does not capture exceptions when health and dispatch succeed', async () => {
+    const b = bucket()
+    const captureException = vi.fn()
+    const captureMessage = vi.fn()
+
+    const result = await runScheduledWatchdog(
+      { R2_BUCKET: b, DISPATCH_ENABLED: 'false' },
+      {
+        inspectPipeline: async () => ({
+          changed: true,
+          state: { signature: '', generation: '1-1', totalVideos: 100 },
+          previousSignature: 'ranking-stale',
+        }),
+        githubClient: vi.fn(),
+        dispatchRanking: async () => ({ state: 'shadow' }),
+        captureException,
+        captureMessage,
+      },
+    )
+
+    expect(result).toEqual({ state: 'shadow' })
+    expect(captureException).not.toHaveBeenCalled()
+    expect(captureMessage).toHaveBeenCalledExactlyOnceWith(
+      'Ranking pipeline recovered',
+      'info',
+    )
   })
 })
