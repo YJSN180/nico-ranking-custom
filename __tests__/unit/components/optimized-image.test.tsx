@@ -106,6 +106,51 @@ describe('OptimizedImage', () => {
     })
   })
 
+  describe('大きい画像の候補（srcSet）', () => {
+    const src = 'https://nicovideo.cdn.nimg.jp/thumbnails/1/1.2'
+    const srcSet = `${src}.M 320w`
+    const renderThumbnail = (onError?: () => void) => {
+      const { container } = render(
+        <OptimizedImage src={src} srcSet={srcSet} sizes="160px" alt="動画" width={160} height={90} onError={onError} />
+      )
+      return container.querySelector('img')!
+    }
+
+    it('ニコニコ系 CDN の画像に srcset と sizes を付ける', () => {
+      const img = renderThumbnail()
+      expect(img.getAttribute('src')).toBe(src)
+      expect(img.getAttribute('srcset')).toBe(srcSet)
+      expect(img.getAttribute('sizes')).toBe('160px')
+    })
+
+    it('大きい画像が読めないときは、代替画像ではなく元の画像に戻す', () => {
+      const onError = vi.fn()
+      const img = renderThumbnail(onError)
+
+      fireEvent.error(img)
+
+      expect(img.getAttribute('srcset')).toBeNull()
+      expect(img.getAttribute('sizes')).toBe('160px')
+      expect(img.getAttribute('src')).toBe(src)
+      expect(img.getAttribute('alt')).toBe('動画')
+      // 元の画像はまだ試していないので、視聴できない動画として扱わない
+      expect(onError).not.toHaveBeenCalled()
+    })
+
+    it('元の画像も読めないときに代替画像を出す', () => {
+      const onError = vi.fn()
+      const img = renderThumbnail(onError)
+
+      fireEvent.error(img)
+      fireEvent.error(img)
+
+      expect(img.getAttribute('srcset')).toBeNull()
+      expect(img.getAttribute('src')).toBe('/cantwatch.jpg')
+      expect(img.getAttribute('alt')).toBe('視聴できません')
+      expect(onError).toHaveBeenCalledTimes(1)
+    })
+  })
+
   describe('外部画像の最適化', () => {
     it('外部画像に対してもNext.jsの画像最適化が有効になること（unoptimized未設定）', () => {
       const { container } = render(

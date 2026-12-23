@@ -55,6 +55,30 @@ afterEach(() => {
 })
 
 describe('upstream ranking responses', () => {
+  it('keeps the plain thumbnail and adds the signed 640x360 one when the source has it', async () => {
+    const plain = 'https://nicovideo.cdn.nimg.jp/thumbnails/1/1.2'
+    const nHdUrl =
+      'https://img.cdn.nimg.jp/s/nicovideo/thumbnails/1/1.2.original/r640x360l.webp?key=abc'
+    const page = ranking()
+    page.data.response.$getTeibanRanking.data.items = [
+      { ...item, thumbnail: { url: plain, middleUrl: `${plain}.M`, nHdUrl } },
+      { ...item, id: 'sm2', thumbnail: { url: plain, nHdUrl: null } },
+      { ...item, id: 'sm3', thumbnail: { url: plain, nHdUrl: 'https://example.com/a.webp' } },
+    ] as unknown as RankingItem[]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response(html(page))),
+    )
+
+    const { items } = await fetchRankingPageWithRetry('nature', '24h')
+
+    expect(items[0]).toMatchObject({ thumbURL: plain, nHdThumbURL: nHdUrl })
+    for (const other of items.slice(1)) {
+      expect(other.thumbURL).toBe(plain)
+      expect(other.nHdThumbURL).toBeUndefined()
+    }
+  })
+
   it('classifies only explicit HTTP 202 metadata and does not retry it as a parse failure', async () => {
     const fetch = vi
       .fn()
