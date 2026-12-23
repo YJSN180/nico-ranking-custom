@@ -8,6 +8,7 @@ import { DBManager } from '@/lib/storage/db-manager'
 import { MylistManager } from '@/lib/storage/mylists'
 import { BackLink } from '@/components/back-link'
 import { MylistVideoItem } from '@/components/mylist-video-item'
+import { thumbnailSrcSet } from '@/lib/thumbnail'
 import type { Mylist, MylistVideo } from '@/lib/storage/types'
 import { captureWebException } from '@/lib/sentry/capture'
 import styles from './mylist-detail.module.css'
@@ -396,6 +397,8 @@ function MemoEditModal({ video, onClose, onSave }: MemoEditModalProps) {
         <div className={styles.videoPreview}>
           <OptimizedImage
             src={video.thumbURL}
+            srcSet={thumbnailSrcSet(video)}
+            sizes="120px"
             alt={video.title}
             width={120}
             height={67}

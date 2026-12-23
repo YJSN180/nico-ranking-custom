@@ -5,6 +5,8 @@ import { useState } from 'react'
 
 interface OptimizedImageProps {
   src: string
+  /** 大きい画像の候補。ニコニコ系 CDN の画像にだけ使い、読めなければ src に戻す */
+  srcSet?: string
   alt: string
   width?: number
   height?: number
@@ -37,6 +39,7 @@ export function isNicoCdnImage(src: string | undefined | null): boolean {
  */
 export function OptimizedImage({
   src,
+  srcSet,
   alt,
   width,
   height,
@@ -52,11 +55,18 @@ export function OptimizedImage({
 }: OptimizedImageProps) {
   const [imgSrc, setImgSrc] = useState(src)
   const [hasError, setHasError] = useState(false)
+  const [srcSetFailed, setSrcSetFailed] = useState(false)
   
   // ニコニコ系 CDN の画像判定（サムネイル・投稿者アイコン）
   const isNicoThumbnail = isNicoCdnImage(src)
   
+  const activeSrcSet = isNicoThumbnail && !srcSetFailed ? srcSet : undefined
+
   const handleError = () => {
+    if (activeSrcSet) {
+      setSrcSetFailed(true)
+      return
+    }
     if (!hasError && fallbackSrc) {
       setImgSrc(fallbackSrc)
       setHasError(true)
@@ -69,7 +79,6 @@ export function OptimizedImage({
     // eslint-disable-next-line @next/next/no-img-element
     return (
       <img
-        src={imgSrc}
         alt={hasError ? '視聴できません' : alt}
         width={width}
         height={height}
@@ -78,6 +87,11 @@ export function OptimizedImage({
         className={className}
         onClick={onClick}
         onError={handleError}
+        // React は属性を順に設定する。src を先に置くと、Safari が srcSet を見る前に src を読み始める。
+        // sizes は srcSet を外したあとも残す（先に外すと、Safari が別の候補をもう 1 枚読む）
+        sizes={srcSet && sizes}
+        srcSet={activeSrcSet}
+        src={imgSrc}
       />
     )
   }

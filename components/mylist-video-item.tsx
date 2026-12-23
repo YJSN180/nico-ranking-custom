@@ -4,6 +4,7 @@ import { memo } from 'react'
 import { OptimizedImage } from './optimized-image'
 import { VideoContextMenu } from './video-context-menu'
 import { formatNumberMobile, formatDuration } from '@/lib/format-utils'
+import { thumbnailSrcSet } from '@/lib/thumbnail'
 import { convertMylistVideoToRankingItem } from '@/lib/adapters/video-type-adapter'
 import { getLinkTarget, navigateToVideo } from '@/lib/pwa-utils'
 import type { MylistVideo } from '@/lib/storage/types'
@@ -107,6 +108,8 @@ const MylistVideoItem = memo(function MylistVideoItem({
           >
             <OptimizedImage
               src={video.thumbURL}
+              srcSet={thumbnailSrcSet(video)}
+              sizes="160px"
               alt={video.title}
               width={160}
               height={90}

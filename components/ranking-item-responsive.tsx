@@ -7,6 +7,7 @@ import { QuickNGButton } from './quick-ng-button'
 import { CrownIcon } from './crown-icon'
 import { formatRegisteredDate, isWithin24Hours } from '@/lib/date-utils'
 import { formatNumberMobile, formatTimeAgo, formatTimeCompact, formatDuration } from '@/lib/format-utils'
+import { thumbnailSrcSet } from '@/lib/thumbnail'
 import { getLinkTarget, navigateToVideo } from '@/lib/pwa-utils'
 import { useTagDisplay } from '@/contexts/tag-display-context'
 import { useUserNGListExtended } from '@/hooks/use-user-ng-list-extended'
@@ -14,6 +15,9 @@ import { TagIcon } from './tag-icon'
 import { TagContextMenu } from './tag-context-menu'
 import type { RankingItem } from '@/types/ranking'
 import type { NGType } from './quick-ng-button'
+
+// ranking-item-responsive.css のサムネイル幅
+const THUMBNAIL_SIZES = '(max-width: 420px) 100px, (max-width: 640px) 140px, 160px'
 
 interface RankingItemProps {
   item: RankingItem
@@ -224,6 +228,8 @@ const RankingItemResponsive = memo(function RankingItemResponsive({ item, disabl
             >
               <OptimizedImage
                 src={item.thumbURL}
+                srcSet={thumbnailSrcSet(item)}
+                sizes={THUMBNAIL_SIZES}
                 alt={item.title}
                 width={160}
                 height={90}

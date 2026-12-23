@@ -1,6 +1,7 @@
 import type { RankingGenre } from '../../types/ranking-config'
 import type { RankingItem } from '../../types/ranking'
 import { decodeHtmlEntities } from '../html-entities'
+import { isThumbnailCdnUrl } from '../thumbnail-hosts'
 
 const GOOGLEBOT_UA = 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'
 
@@ -51,6 +52,7 @@ function parseRankingPage(
     id: item.id,
     title: item.title,
     thumbURL: convertThumbnailUrl(item.thumbnail?.url || item.thumbnail?.middleUrl || ''),
+    nHdThumbURL: isThumbnailCdnUrl(item.thumbnail?.nHdUrl) ? item.thumbnail.nHdUrl : undefined,
     views: item.count?.view || 0,
     comments: item.count?.comment || 0,
     mylists: item.count?.mylist || 0,

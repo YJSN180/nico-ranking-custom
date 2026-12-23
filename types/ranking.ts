@@ -11,6 +11,8 @@ export interface RankingItem {
   id: string
   title: string
   thumbURL: string
+  // 640x360 のサムネイル。署名付きの URL でいつまで有効かは不明なので、マイリストなど長く残す所には保存しない
+  nHdThumbURL?: string
   views: number
   comments?: number
   mylists?: number
