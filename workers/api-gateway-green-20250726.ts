@@ -29,6 +29,7 @@ import { fetchUpstream, isAdminPath, noStore } from './utils/upstream-proxy'
 
 /// <reference types="@cloudflare/workers-types" />
 
+import { extractHdThumbnailUrl } from '../lib/hd-thumbnail'
 import { decodeRankingData } from './utils/html-decode'
 import { applyCORSHeaders, createOptionsResponse } from './utils/cors-config'
 import { handleWithCache } from './utils/cache-handler'
@@ -153,64 +154,8 @@ async function checkRateLimit(request: Request, env: Env, endpoint: string = 'ge
   }
 }
 
-// ニコニコ動画のサムネイル画像を配る CDN。サイト側 lib/thumbnail-hosts.ts の THUMBNAIL_HOSTS と同じ値にする
-// （Worker からは import できないため値を揃えて持つ）。/api/hd-thumbnail が返してよい URL はこれに限る
-const THUMBNAIL_HOSTS: ReadonlySet<string> = new Set([
-  'nicovideo.cdn.nimg.jp',
-  'img.cdn.nimg.jp',
-  'tn.smilevideo.jp',
-  'tn-skr1.smilevideo.jp',
-  'tn-skr2.smilevideo.jp',
-  'tn-skr3.smilevideo.jp',
-  'tn-skr4.smilevideo.jp',
-])
-
 // HD サムネイルの 1 か所の取得（本文の読み取りを含む）の期限。ミラーが遅くても nicovideo.jp を読む時間を残す
 const HD_THUMBNAIL_SOURCE_TIMEOUT_MS = 4_000
-
-/** https で、サムネイルの CDN を指す URL か（外部のページから得た URL を利用者へ返す前に確かめる） */
-function isThumbnailCdnUrl(value: string): boolean {
-  let parsed: URL
-  try {
-    parsed = new URL(value)
-  } catch {
-    return false
-  }
-  return parsed.protocol === 'https:' && THUMBNAIL_HOSTS.has(parsed.hostname)
-}
-
-/** .M / .L を外し、.original を付けて最大サイズの URL にする */
-function toOriginalSizeUrl(thumbnailUrl: string): string {
-  const [urlBase = '', urlQuery] = thumbnailUrl.split('?')
-  let originalUrl = urlBase.replace(/\.(M|L)($|\/)/g, '$2')
-  if (!originalUrl.includes('.original')) {
-    originalUrl = originalUrl.replace(/(\.\d+)($|\/)/g, '$1.original$2')
-  }
-  return urlQuery ? `${originalUrl}?${urlQuery}` : originalUrl
-}
-
-/**
- * og:image（無ければ thumbnail の meta）から HD サムネイルの URL を取り出す。
- * ページの値は信用しない: サムネイル CDN の https URL でなければ採用しない
- * （利用者はこの URL をプロキシ経由で保存し、だめなら新しいタブで開く）
- */
-function extractHdThumbnailUrl(html: string): string | null {
-  // 属性の順序が異なる場合も対応（content が先にくる場合）
-  const ogImageMatch = html.match(/<meta[^>]+(?:property=["']og:image["'][^>]+content=["']([^"']+)["']|content=["']([^"']+)["'][^>]+property=["']og:image["'])/i)
-  const ogImage = ogImageMatch ? ogImageMatch[1] || ogImageMatch[2] : undefined
-  if (ogImage && isThumbnailCdnUrl(ogImage)) {
-    // 1280x720 / .original はそのまま、それ以外は .original で最大サイズを試す
-    return ogImage.includes('1280x720') || ogImage.includes('.original') ? ogImage : toOriginalSizeUrl(ogImage)
-  }
-
-  const thumbnailMatch = html.match(/<meta[^>]+name=["']thumbnail["'][^>]+content=["']([^"']+)["']/i)
-  const thumbnail = thumbnailMatch?.[1]
-  if (thumbnail && isThumbnailCdnUrl(thumbnail)) {
-    return toOriginalSizeUrl(thumbnail)
-  }
-
-  return null
-}
 
 // タグ候補の件数（クライアントは 10 件を指定する）。サイト側 app/api/tags/autocomplete と同じく、
 // 不正な値（数でない・1 未満）は既定の 10、大きすぎる値は 50 に丸める
@@ -1225,7 +1170,7 @@ const handler: ExportedHandler<Env> = {
           }
         }
 
-        // 失敗・期限切れのほか、使える URL が無かったときも nicovideo.jp を読む（og:image は img.cdn.nimg.jp）
+        // 失敗・期限切れのほか、使える URL が無かったときも nicovideo.jp を読む
         if (!hdThumbnailUrl) {
           source = 'nicovideo.jp'
           const response = await fetch(`https://www.nicovideo.jp/watch/${videoId}`, {

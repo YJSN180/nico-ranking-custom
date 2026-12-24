@@ -19,6 +19,20 @@ const page = (meta: string) =>
     headers: { 'Content-Type': 'text/html; charset=utf-8' },
   })
 const ogImage = (url: string) => `<meta property="og:image" content="${url}" />`
+// 公式の動画ページ: og:image は再生ボタン入り（goptim）で、装飾のない画像は埋め込みデータにある
+const GOPTIM_OG_IMAGE =
+  'https://goptim.video.nimg.jp/thumbnail/1280x720?b=p&amp;bs=54&amp;i=90000001.12345&amp;s=blur&amp;key=synthetic-key'
+const PLAYER_IMAGE =
+  'https://img.cdn.nimg.jp/s/nicovideo/thumbnails/90000001/90000001.12345.original/a960x540l.webp?key=synthetic-key'
+const SHORT_IMAGE =
+  'https://img.cdn.nimg.jp/s/nicovideo/thumbnails/90000001/90000001.12345.original/r405x720l.webp?key=synthetic-key'
+const goptimPage = (thumbnail: unknown) => {
+  const data = { data: { response: { $watchV4: { data: { video: { thumbnail } } } } } }
+  const content = JSON.stringify(data).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+  return page(
+    `${ogImage(GOPTIM_OG_IMAGE)}<meta name="thumbnail" content="${GOPTIM_OG_IMAGE}"><meta name="server-response" content="${content}" />`
+  )
+}
 
 const fetchMock = vi.fn()
 const realFetch = globalThis.fetch
@@ -116,6 +130,41 @@ describe('/api/hd-thumbnail/[videoId]', () => {
 
     expect(body.thumbnail).toBe(NICOVIDEO_OG_IMAGE)
     expect(requestedHosts()).toEqual(['www.nicovideo.jp'])
+  })
+
+  it('og:image が再生ボタン入りの画像なら、プレイヤーに出る装飾のない画像を返す', async () => {
+    upstream(
+      () => new Response('error', { status: 500 }),
+      () => goptimPage({ player: PLAYER_IMAGE, ogp: GOPTIM_OG_IMAGE, short: null })
+    )
+
+    for (const videoId of ['so90000001', VIDEO_ID]) {
+      const { body } = await callRoute(videoId)
+      expect(body.thumbnail).toBe(PLAYER_IMAGE)
+    }
+  })
+
+  it('ショートは縦長の専用画像を返す', async () => {
+    upstream(
+      () => new Response('error', { status: 500 }),
+      () => goptimPage({ player: PLAYER_IMAGE, ogp: GOPTIM_OG_IMAGE, short: SHORT_IMAGE })
+    )
+
+    const { body } = await callRoute('ss90000001')
+
+    expect(body.thumbnail).toBe(SHORT_IMAGE)
+  })
+
+  it.each([
+    ['画像 CDN 以外の URL', { player: 'https://tracker.example/thumbnail.jpg' }],
+    ['画像の情報なし', undefined],
+  ])('埋め込みデータが%sなら、再生ボタン入りの画像も返さず null にする', async (_label, thumbnail) => {
+    upstream(() => page(''), () => goptimPage(thumbnail))
+
+    const { response, body } = await callRoute('so90000001')
+
+    expect(response.status).toBe(200)
+    expect(body.thumbnail).toBeNull()
   })
 
   it('ミラーが応答を途中で止めても、期限で打ち切って nicovideo.jp から取る', async () => {

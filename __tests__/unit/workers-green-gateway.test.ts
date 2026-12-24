@@ -278,6 +278,21 @@ describe('green HD thumbnail', () => {
     expect(requestedUrl(upstream.mock.calls[0])).toBe('https://www.nicovideo.jp/watch/so1')
     expect(body.thumbnail).toBe(JP_OG_IMAGE)
   })
+
+  it('returns the undecorated player image when og:image has the play button burned in', async () => {
+    const player = 'https://img.cdn.nimg.jp/s/nicovideo/thumbnails/1/1.1.original/a960x540l.webp?key=synthetic'
+    const data = { data: { response: { $watchV4: { data: { video: { thumbnail: { player, short: null } } } } } } }
+    stubUpstream(
+      new Response(
+        `<meta property="og:image" content="https://goptim.video.nimg.jp/thumbnail/1280x720?i=1.1&amp;key=synthetic">` +
+          `<meta name="server-response" content="${JSON.stringify(data).replace(/"/g, '&quot;')}">`,
+      ),
+    )
+
+    const { body } = await hdThumbnail('so1')
+
+    expect(body.thumbnail).toBe(player)
+  })
 })
 
 
