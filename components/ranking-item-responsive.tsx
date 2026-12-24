@@ -16,9 +16,6 @@ import { TagContextMenu } from './tag-context-menu'
 import type { RankingItem } from '@/types/ranking'
 import type { NGType } from './quick-ng-button'
 
-// ranking-item-responsive.css のサムネイル幅
-const THUMBNAIL_SIZES = '(max-width: 420px) 100px, (max-width: 640px) 140px, 160px'
-
 interface RankingItemProps {
   item: RankingItem
   disabled?: boolean
@@ -229,7 +226,6 @@ const RankingItemResponsive = memo(function RankingItemResponsive({ item, disabl
               <OptimizedImage
                 src={item.thumbURL}
                 srcSet={thumbnailSrcSet(item)}
-                sizes={THUMBNAIL_SIZES}
                 alt={item.title}
                 width={160}
                 height={90}

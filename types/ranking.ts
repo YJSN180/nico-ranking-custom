@@ -11,7 +11,8 @@ export interface RankingItem {
   id: string
   title: string
   thumbURL: string
-  // 640x360 のサムネイル。署名付きの URL でいつまで有効かは不明なので、マイリストなど長く残す所には保存しない
+  // 640x360 のサムネイル。M型（320x180）がない古い動画だけに入る。
+  // 署名付きの URL でいつまで有効かは不明なので、マイリストなど長く残す所には保存しない
   nHdThumbURL?: string
   views: number
   comments?: number

@@ -75,16 +75,13 @@ describe('RankingItemResponsive - モバイルレイアウト', () => {
       </TagDisplayProvider>
     )
 
-  test('サムネイルは表示幅を伝えて、大きい画像の候補から選ばせる', () => {
+  test('サムネイルは M型を使い、読めないときの戻り先に従来の画像を残す', () => {
     const thumbURL = 'https://nicovideo.cdn.nimg.jp/thumbnails/1/1.2'
-    const nHdThumbURL = 'https://img.cdn.nimg.jp/s/nicovideo/thumbnails/1/1.2.original/r640x360l.webp?key=abc'
-    const { container } = renderItem({ ...mockItem, thumbURL, nHdThumbURL })
+    const { container } = renderItem({ ...mockItem, thumbURL })
 
     const img = container.querySelector('.ranking-item-responsive__thumbnail img')
     expect(img).toHaveAttribute('src', thumbURL)
-    expect(img).toHaveAttribute('srcset', `${thumbURL}.M 320w, ${nHdThumbURL} 640w`)
-    // ranking-item-responsive.css のサムネイル幅と合わせる
-    expect(img).toHaveAttribute('sizes', '(max-width: 420px) 100px, (max-width: 640px) 140px, 160px')
+    expect(img).toHaveAttribute('srcset', `${thumbURL}.M`)
   })
 
   test('モバイル版でマイリストボタンがタイトル行の右端に配置される', () => {

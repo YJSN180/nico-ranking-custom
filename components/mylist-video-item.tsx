@@ -109,7 +109,6 @@ const MylistVideoItem = memo(function MylistVideoItem({
             <OptimizedImage
               src={video.thumbURL}
               srcSet={thumbnailSrcSet(video)}
-              sizes="160px"
               alt={video.title}
               width={160}
               height={90}
