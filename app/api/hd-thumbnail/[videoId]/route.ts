@@ -1,51 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { isThumbnailCdnUrl } from '@/lib/thumbnail-hosts'
+import { extractHdThumbnailUrl } from '@/lib/hd-thumbnail'
 
 // 1 か所の取得（本文の読み取りを含む）の期限。ミラーが遅くても nicovideo.jp を読む時間を残す
 const SOURCE_TIMEOUT_MS = 4_000
-
-// .M / .L を外し、.original を付けて最大サイズの URL にする
-function toOriginalSizeUrl(thumbnailUrl: string): string {
-  const [urlBase = '', urlQuery] = thumbnailUrl.split('?')
-  let originalUrl = urlBase.replace(/\.(M|L)($|\/)/g, '$2')
-  if (!originalUrl.includes('.original')) {
-    originalUrl = originalUrl.replace(/(\.\d+)($|\/)/g, '$1.original$2')
-  }
-  return urlQuery ? `${originalUrl}?${urlQuery}` : originalUrl
-}
-
-/**
- * og:image（無ければ thumbnail の meta）から HD サムネイルの URL を取り出す。
- * ページの値は信用しない: ニコニコの画像 CDN の https URL でなければ採用しない
- * （利用者はこの URL をプロキシ経由で保存し、だめなら新しいタブで開く）
- */
-function extractHdThumbnailUrl(html: string): string | null {
-  // og:image メタタグから1280x720サムネイルURL取得
-  // 属性の順序が異なる場合も対応（content が先にくる場合）
-  const ogImageMatch = html.match(/<meta[^>]+(?:property=["']og:image["'][^>]+content=["']([^"']+)["']|content=["']([^"']+)["'][^>]+property=["']og:image["'])/i)
-  const ogImage = ogImageMatch ? ogImageMatch[1] || ogImageMatch[2] : undefined
-
-  if (ogImage && isThumbnailCdnUrl(ogImage)) {
-    // eslint-disable-next-line no-console
-    console.log(`[HD Thumbnail] Found og:image: ${ogImage}`)
-    // サムネイルURLの検証（1280x720であることを確認）
-    if (ogImage.includes('1280x720') || ogImage.includes('.original')) {
-      return ogImage
-    }
-    // フォールバック: .original サフィックスで最大サイズ取得を試行
-    return toOriginalSizeUrl(ogImage)
-  }
-
-  // フォールバック: og:imageが（使える形で）見つからない場合
-  const thumbnailMatch = html.match(/<meta[^>]+name=["']thumbnail["'][^>]+content=["']([^"']+)["']/i)
-  const thumbnail = thumbnailMatch?.[1]
-  if (thumbnail && isThumbnailCdnUrl(thumbnail)) {
-    // .original サフィックス追加で最大サイズ化
-    return toOriginalSizeUrl(thumbnail)
-  }
-
-  return null
-}
 
 /**
  * HD サムネイル取得API (1280x720)

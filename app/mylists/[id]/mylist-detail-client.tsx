@@ -398,7 +398,6 @@ function MemoEditModal({ video, onClose, onSave }: MemoEditModalProps) {
           <OptimizedImage
             src={video.thumbURL}
             srcSet={thumbnailSrcSet(video)}
-            sizes="120px"
             alt={video.title}
             width={120}
             height={67}

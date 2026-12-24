@@ -55,15 +55,17 @@ afterEach(() => {
 })
 
 describe('upstream ranking responses', () => {
-  it('keeps the plain thumbnail and adds the signed 640x360 one when the source has it', async () => {
-    const plain = 'https://nicovideo.cdn.nimg.jp/thumbnails/1/1.2'
+  it('keeps the plain thumbnail and adds the signed 640x360 one only to videos without the 320x180 type', async () => {
+    const plain = 'https://nicovideo.cdn.nimg.jp/thumbnails/1/1'
+    const numbered = `${plain}.2`
     const nHdUrl =
-      'https://img.cdn.nimg.jp/s/nicovideo/thumbnails/1/1.2.original/r640x360l.webp?key=abc'
+      'https://img.cdn.nimg.jp/s/nicovideo/thumbnails/1/1.original/r640x360l.webp?key=abc'
     const page = ranking()
     page.data.response.$getTeibanRanking.data.items = [
-      { ...item, thumbnail: { url: plain, middleUrl: `${plain}.M`, nHdUrl } },
+      { ...item, thumbnail: { url: plain, nHdUrl } },
       { ...item, id: 'sm2', thumbnail: { url: plain, nHdUrl: null } },
       { ...item, id: 'sm3', thumbnail: { url: plain, nHdUrl: 'https://example.com/a.webp' } },
+      { ...item, id: 'sm4', thumbnail: { url: numbered, middleUrl: `${numbered}.M`, nHdUrl } },
     ] as unknown as RankingItem[]
     vi.stubGlobal(
       'fetch',
@@ -73,8 +75,8 @@ describe('upstream ranking responses', () => {
     const { items } = await fetchRankingPageWithRetry('nature', '24h')
 
     expect(items[0]).toMatchObject({ thumbURL: plain, nHdThumbURL: nHdUrl })
+    expect(items.map((x) => x.thumbURL)).toEqual([plain, plain, plain, numbered])
     for (const other of items.slice(1)) {
-      expect(other.thumbURL).toBe(plain)
       expect(other.nHdThumbURL).toBeUndefined()
     }
   })

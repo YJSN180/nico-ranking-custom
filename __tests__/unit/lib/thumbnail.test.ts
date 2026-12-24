@@ -7,16 +7,13 @@ const nHd =
   'https://img.cdn.nimg.jp/s/nicovideo/thumbnails/47193345/47193345.73389890.original/r640x360l.webp?key=abc123'
 
 describe('thumbnailSrcSet', () => {
-  it('M型（320x180）と nHd 型（640x360）を候補にする', () => {
-    expect(thumbnailSrcSet({ thumbURL: numbered, nHdThumbURL: nHd })).toBe(`${numbered}.M 320w, ${nHd} 640w`)
+  it('M型（320x180）がある動画は、重い nHd 型の URL があっても M型を使う', () => {
+    expect(thumbnailSrcSet({ thumbURL: numbered })).toBe(`${numbered}.M`)
+    expect(thumbnailSrcSet({ thumbURL: numbered, nHdThumbURL: nHd })).toBe(`${numbered}.M`)
   })
 
-  it('nHd 型の URL がないデータ（古い世代・マイリスト）では M型だけを候補にする', () => {
-    expect(thumbnailSrcSet({ thumbURL: numbered })).toBe(`${numbered}.M 320w`)
-  })
-
-  it('連番のない古い動画には M型がないことがあるので、候補に入れない', () => {
-    expect(thumbnailSrcSet({ thumbURL: unnumbered, nHdThumbURL: nHd })).toBe(`${nHd} 640w`)
+  it('連番のない古い動画には M型がないことがあるので、nHd 型（640x360）を使う', () => {
+    expect(thumbnailSrcSet({ thumbURL: unnumbered, nHdThumbURL: nHd })).toBe(nHd)
     expect(thumbnailSrcSet({ thumbURL: unnumbered })).toBeUndefined()
   })
 
